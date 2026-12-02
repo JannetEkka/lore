@@ -57,3 +57,22 @@ Engine: lore-v0.1.1.js. Model: nvidia/nemotron-3.5-lightning-30b-a3b (NVIDIA; st
 - Notes shown with it: 0 "Read with care"
 
 ## Knowledge risk (no model)
+
+
+---
+
+## Run 1 (same engine, model and load; 3,000-token budget, which left v0.1.2's drafts empty, so both were run again above)
+
+Ask: Who knows the most about this project overall?
+
+> The person who knows the most about the project overall is **@gkorland** with a knowledge score of **4.99** (active since 2026‑07‑19). Their expertise is demonstrated by authored PRs #247, #246 and reviewed PR #236, covering the core `falkordb`, `falkordb/asyncio`, and documentation areas [FalkorDB/falkordb-py#247][FalkorDB/falkordb-py#246][FalkorDB/falkordb-py#236].
+
+Ask: Which areas does only one active person know?
+
+> The `knowledge_risk` check returned no areas where only one active person has knowledge, meaning the bus factor for all areas is at least two among active contributors.
+
+Triage draft for #306:
+
+> Thanks for reporting #306! … For expertise on connection defaults and release history, @gkorland has authored/ reviewed key PRs like #236 and #247. We're tracking this and will keep the thread updated.
+
+v0.1.2 in run 1, "Which areas does only one active person know?": its checks flagged two correct sentences ("…areas where only one active person has public activity…"), so two needless "Read with care" notes would have shown. Main Lore's `lore/claims.py` no longer flags them.
