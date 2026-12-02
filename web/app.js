@@ -4,16 +4,16 @@ const state = { project: null, model: null, key: null, running: false, lastEvide
 
 const SUGGESTED = {
   FalkorDB: [
-    'Who knows the query planner code?',
+    'Who has worked on the query planner code?',
     'Who should review a change to the vector index?',
     'Why does FalkorDB bound the number of queued queries?',
-    'Which parts of the code does only one active person know?',
+    'Where does recent work come mostly from one active person?',
     'I know Python and want to help with the Python client. Where do I start?',
   ],
-  _: ['Who knows this project best?', 'Which parts of the code does only one active person know?', 'What was decided recently, and why?'],
+  _: ["Who has been most active in this project's history?", 'Where does recent work come mostly from one active person?', 'What was decided recently, and why?'],
 };
 const TOOL_NAMES = {
-  find_areas: 'Find the areas of the code', who_knows: 'Rank who knows them', get_item: 'Read the issue or PR',
+  find_areas: 'Find the areas of the code', who_knows: 'Rank who has worked on them', get_item: 'Read the issue or PR',
   search_history: 'Search PR and issue history', related: 'Find related issues and PRs', suggest_reviewers: 'Pick reviewers',
   knowledge_risk: 'Check knowledge risk', good_first_issues: 'Find good first issues', recall_decisions: 'Check what Lore remembers',
   save_decision: 'Remember this decision',
@@ -54,10 +54,17 @@ function partialBanner(lead = '') {
     <div><strong>Based on partial data:</strong> ${esc(c.summary)}.${lead ? ' ' + esc(lead) : ''}${details}</div></div>`;
 }
 const partialBadge = () => (cov().partial ? ' <span class="partial-badge" title="Lore read only part of this project\'s history">partial data</span>' : '');
+// lore/claims.py checks every answer, partial data or not. Lore asks the model once to restate what it flags;
+// anything still there is quoted here.
 function caveatNote(caveats) {
   if (!caveats?.length) return '';
-  return `<div class="caveat" role="note"><strong>Read with care.</strong> This text states something as fact that partial data can't prove:
-    <ul>${caveats.slice(0, 3).map((c) => `<li>&ldquo;${esc(c)}&rdquo;</li>`).join('')}</ul>People whose work Lore didn't fetch may know this code too.</div>`;
+  return `<div class="caveat" role="note"><strong>Read with care.</strong> This claims more than public activity can show:
+    <ul>${caveats.slice(0, 3).map((c) => `<li>&ldquo;${esc(c)}&rdquo;</li>`).join('')}</ul>GitHub history shows who has worked on code, not who understands it.</div>`;
+}
+function commitNote(promised) {
+  if (!promised?.length) return '';
+  return `<div class="caveat" role="note"><strong>Before you post.</strong> This makes a promise only you or the project can make:
+    <ul>${promised.slice(0, 3).map((c) => `<li>&ldquo;${esc(c)}&rdquo;</li>`).join('')}</ul>Edit or remove it if you can't stand behind it.</div>`;
 }
 
 // ---------- setup ----------
@@ -140,7 +147,7 @@ $('keybtn').onclick = () => {
 };
 
 function triage(ref) {
-  ask(`Triage issue ${ref}. Read it, find the past issues and PRs it relates to and the areas of the code it touches, suggest who should look at it, and draft a short, friendly reply to the reporter that links the related items.`, { head: `Triage of ${ref}`, dry: true });
+  ask(`Triage issue ${ref}. Read it, find the past issues and PRs it relates to and the areas of the code it touches, and list the active people who have worked on those areas, with the PRs behind each. Then draft a short, friendly first reply for me to edit and post myself if I want to: link the related items, make no promises (no fix, release, date or assignment), and don't speak for the project.`, { head: `Triage of ${ref}: draft for you to edit`, dry: true });
 }
 
 async function loadIssues() {
@@ -158,17 +165,15 @@ async function loadRisk() {
   resetSteps();
   r.trace.forEach((q) => addQuery(q, $('steps')));
   const partial = !!r.coverage?.partial;
+  const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const who = (k) => `<a href="https://github.com/${esc(k)}" target="_blank" rel="noopener">@${esc(k)}</a>`;
-  const verdict = (a) => (a.knowers.length
-    ? (partial ? `Based on fetched data, only ${who(a.knowers[0])} knows it well` : `${who(a.knowers[0])}`)
-    : `<span class="pill amber">${partial ? 'nobody in the fetched data' : 'nobody yet'}</span>`);
+  const prList = (a) => `<details><summary>The ${a.prs.length} PR${a.prs.length === 1 ? '' : 's'} behind this</summary><ul>${a.prs.map((p) =>
+    `<li><a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.id.split('#')[1])}</a> ${esc(p.title)} <span class="muted">· merged ${day(p.merged_at)} · by ${who(p.author)}${p.reviewers.length ? ' · reviewed by ' + p.reviewers.map(who).join(', ') : ''}</span></li>`).join('')}</ul></details>`;
   $('riskbody').classList.toggle('partial-list', partial);
-  $('riskbody').innerHTML = partialBanner("An area listed here may have more people who know it than Lore has seen, so don't read this as the project's bus factor.")
-    + (r.areas.length ? `<table class="grid"><tr><th>Area</th><th>Merged PRs${partial ? ' fetched' : ''}, 180 days</th><th>Active people who know it well${partial ? ' (in the fetched data)' : ''}</th></tr>
-    ${r.areas.map((a) => `<tr><td><code>${esc(a.path)}</code><div class="muted" style="font-size:12px">${esc(a.repo)}</div></td><td>${a.recent_prs}</td>
-    <td>${verdict(a)}${partialBadge()}</td></tr>`).join('')}</table>`
-    : (partial ? "<p class=\"muted\">In the fetched data, no area with recent work depends on a single active person. With partial data, that isn't a clean bill of health.</p>"
-      : '<p class="muted">No area is down to one person. Knowledge is spread well.</p>'));
+  $('riskbody').innerHTML = partialBanner('An area here may have more people on its PRs than Lore has seen.')
+    + (r.areas.length ? r.areas.map((a) => `<div class="card risk-row"><div><code>${esc(a.path)}</code> <span class="muted" style="font-size:12px">${esc(a.repo)}</span>${partialBadge()}</div>
+      <p style="margin:6px 0">${inline(a.summary)}</p>${prList(a)}</div>`).join('')
+    : `<p class="muted">${partial ? 'In the fetched data, every' : 'Every'} area with 3 or more recent merged PRs has more than one active person on them. That describes activity, not who understands the code.</p>`);
 }
 
 function resetSteps() { $('steps').innerHTML = ''; }
@@ -221,7 +226,7 @@ async function ask(question, opts = {}) {
         else if (e.type === 'result') { const s = document.createElement('div'); s.className = 'args'; s.textContent = '→ ' + e.summary; $('steps').lastElementChild?.appendChild(s); }
         else if (e.type === 'error') { addStep('error', 'Stopped', esc(e.message)); $('answerbody').innerHTML = `<p>${esc(e.message)}</p>`; }
         else if (e.type === 'answer') {
-          $('answerbody').innerHTML = partialBanner('This answer was written from that data.') + caveatNote(e.caveats) + `<div id="answertext">${md(e.text)}</div>`;
+          $('answerbody').innerHTML = partialBanner('This answer was written from that data.') + caveatNote(e.caveats) + commitNote(e.commitments) + `<div id="answertext">${md(e.text)}</div>`;
           $('answermeta').textContent = `${esc(e.model)} · ${queries} graph queries · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
           $('copybtn').hidden = !opts.dry;
           addStep('model', 'Answer ready', `${e.evidence.items.length} sources, ${e.evidence.people.length} people`);

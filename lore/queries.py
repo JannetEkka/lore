@@ -45,15 +45,104 @@ RETURN role, pr.id AS pr, pr.title AS title, pr.url AS url, coalesce(pr.merged_a
 ORDER BY at DESC LIMIT $limit"""
 
 
+# Every PR touching the areas once, however many of the areas or files it touched, with who authored, reviewed and
+# commented on it (on the PR or on an issue it fixed), the same work KNOWS counts. Counts come from here, never
+# from summing KNOWS over areas: that sum is a ranking, and a PR in three areas would count three times.
+AREA_ACTIVITY = """
+MATCH (a:Area) WHERE a.id IN $areas OR ($term <> '' AND toLower(a.path) CONTAINS toLower($term))
+MATCH (a)<-[:IN]-(:File)<-[:TOUCHES]-(pr:PR)
+WHERE $since = 0 OR pr.merged_at >= $since
+WITH DISTINCT pr
+OPTIONAL MATCH (au:Person)-[:AUTHORED]->(pr)
+OPTIONAL MATCH (rv:Person)-[:REVIEWED]->(pr)
+WITH pr, au, collect(DISTINCT rv.login) AS reviewers
+OPTIONAL MATCH (cm:Person)-[:COMMENTED_ON]->(:Item)<-[:FIXES*0..1]-(pr)
+RETURN pr.id AS id, pr.title AS title, pr.url AS url, pr.merged_at AS merged_at, pr.created_at AS created_at,
+       au.login AS author, reviewers, collect(DISTINCT cm.login) AS commenters"""
+
+
+def area_activity(g, areas=None, term="", since=0, trace=None):
+    """The distinct PRs in the areas and each person's role on them: {"prs": [...], "people": {login: {...}}}.
+    authored counts merged PRs only, as KNOWS does; reviewed and commented leave out the PR's own author."""
+    trace = trace if trace is not None else Trace()
+    rows = trace.run(g, "area_activity", AREA_ACTIVITY, {"areas": areas or [], "term": term or "", "since": since or 0})
+    people = {}
+
+    def add(login, role, row):
+        p = people.setdefault(login, {"login": login, "authored": [], "reviewed": [], "commented": [], "first": None, "last": None})
+        if row["id"] not in p[role]:
+            p[role].append(row["id"])
+        at = row["merged_at"] or row["created_at"]
+        p["first"] = at if p["first"] is None else min(p["first"], at)
+        p["last"] = at if p["last"] is None else max(p["last"], at)
+
+    rows.sort(key=lambda r: r["merged_at"] or r["created_at"] or 0, reverse=True)
+    for r in rows:
+        r["reviewers"] = [x for x in r["reviewers"] if x and x != r["author"]]
+        r["commenters"] = [x for x in r["commenters"] if x and x != r["author"]]
+        if r["author"] and r["merged_at"]:
+            add(r["author"], "authored", r)
+        for x in r["reviewers"]:
+            add(x, "reviewed", r)
+        for x in r["commenters"]:
+            add(x, "commented", r)
+    return {"prs": rows, "people": people}
+
+
+def _day(epoch):
+    return time.strftime("%b %-d, %Y", time.gmtime(epoch))
+
+
+def span(first, last):
+    """'Aug 13 – Oct 18, 2026', or 'Dec 7, 2025 – Oct 25, 2026' across a year."""
+    if not first or not last:
+        return ""
+    a, b = time.gmtime(first), time.gmtime(last)
+    if a[:3] == b[:3]:
+        return _day(last)
+    return f"{time.strftime('%b %-d', a) if a.tm_year == b.tm_year else _day(first)} – {_day(last)}"
+
+
+def _list(xs):
+    xs = list(xs)
+    return " and ".join(xs) if len(xs) <= 2 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def _plural(n, word):
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def roles(p, ids=True):
+    """'authored #267 and reviewed #276', or with counts when there are many: 'authored 19 and reviewed 2'."""
+    parts = []
+    for key, verb in (("authored", "authored"), ("reviewed", "reviewed"), ("commented", "commented on")):
+        xs = p.get(key) or []
+        if xs:
+            parts.append(f"{verb} {_list('#' + x.split('#')[1] for x in xs)}" if ids and len(xs) <= 3 else f"{verb} {len(xs)}")
+    return _list(parts)
+
+
 def who_knows(g, term="", areas=None, limit=5, active_only=False, trace=None):
-    """People ranked by KNOWS across the matching areas, each with the PRs behind it."""
+    """People ranked by public activity across the matching areas (KNOWS: merged PRs, reviews, comments, recent work
+    counting more), each with distinct PR counts, a `basis` sentence that says what the history shows, and the PRs
+    behind it. Activity, not proof of who understands the code."""
     trace = trace if trace is not None else Trace()
     params = {"term": term or "", "areas": areas or [], "limit": limit * 3 if active_only else limit}
     people = trace.run(g, "who_knows", WHO_KNOWS, params)
     if active_only:
         people = [p for p in people if p["active"]][:limit]
+    act = area_activity(g, params["areas"], params["term"], trace=trace) if people else {"prs": [], "people": {}}
+    merged = [r["merged_at"] for r in act["prs"] if r["merged_at"]]
+    when = span(min(merged), max(merged)) if merged else ""
     for p in people:
         p["score"] = round(p["score"], 2)
+        mine = act["people"].get(p["login"], {})
+        p["authored"], p["reviewed"], p["commented"] = (len(mine.get(k) or []) for k in ("authored", "reviewed", "commented"))
+        p["area_merged_prs"] = len(merged)
+        where = "this area" if len(p["areas"]) == 1 else "these areas"
+        done = roles(mine, ids=False) if mine else ""
+        p["basis"] = (f"{done} of the PRs in {where}; {_plural(len(merged), 'merged PR')} touch {'it' if len(p['areas']) == 1 else 'them'} "
+                      f"in the history Lore read{f' ({when})' if when else ''}") if done else ""
         p["evidence"] = trace.run(g, f"evidence:{p['login']}", EVIDENCE,
                                   {"login": p["login"], "term": params["term"], "areas": params["areas"], "limit": 3})
     return people
@@ -205,13 +294,50 @@ ORDER BY recent_prs DESC"""
 NOT_KNOWLEDGE = {"images", "img", "assets", "static", "_includes", ".github", "public", "fonts"}
 
 
+ACTIVE = "MATCH (p:Person) WHERE p.login IN $logins RETURN p.login AS login, p.active AS active"
+
+
 def knowledge_risk(g, days=180, min_prs=3, min_score=1.0, now=None, trace=None):
-    """Areas with recent work that at most one active person knows well."""
+    """Areas with recent work where at most one active person has much public activity (KNOWS of at least 1.0,
+    about one recent merged PR). Each row carries its recent merged PRs and everyone on them, and a `summary` that
+    says what they show: few people in an area's history is not proof that nobody else understands it."""
     trace = trace if trace is not None else Trace()
     now = now or int(time.time())
-    rows = trace.run(g, "knowledge_risk", RISK, {"since": now - days * 86400, "min_prs": min_prs, "min_score": min_score})
+    since = now - days * 86400
+    rows = trace.run(g, "knowledge_risk", RISK, {"since": since, "min_prs": min_prs, "min_score": min_score})
     # Assets and CI config aren't knowledge in the sense that matters here.
-    return [r for r in rows if not set(r["path"].split("/")) & NOT_KNOWLEDGE]
+    rows = [r for r in rows if not set(r["path"].split("/")) & NOT_KNOWLEDGE]
+    for r in rows:
+        act = area_activity(g, [r["area"]], since=since, trace=trace)
+        prs = [p for p in act["prs"] if p["merged_at"]]
+        active = {x["login"]: bool(x["active"]) for x in trace.run(g, f"active:{r['path']}", ACTIVE, {"logins": list(act["people"])})}
+        weight = lambda p: 3 * len(p["authored"]) + 2 * len(p["reviewed"]) + len(p["commented"])  # noqa: E731
+        people = sorted(act["people"].values(), key=lambda p: (p["login"] not in r["knowers"], -weight(p), p["login"]))
+        r["span"] = span(min(p["merged_at"] for p in prs), max(p["merged_at"] for p in prs)) if prs else ""
+        r["days"] = days
+        r["prs"] = [{"id": p["id"], "title": p["title"], "url": p["url"], "merged_at": p["merged_at"],
+                     "author": p["author"], "reviewers": p["reviewers"]} for p in prs]
+        r["people"] = [{"login": p["login"], "active": active.get(p["login"], False), "authored": p["authored"],
+                        "reviewed": p["reviewed"], "commented": p["commented"]} for p in people]
+        r["summary"] = risk_text(r)
+    return rows
+
+
+def risk_text(row):
+    """A Knowledge-risk row in words: what the PRs show, never who understands the area."""
+    days = row.get("days", 180)
+    when = f" ({row['span']})" if row.get("span") else ""
+    lead = f"{_plural(row['recent_prs'], 'merged PR')} in the last {days} days{when}."
+    active = [p for p in row["people"] if p["active"]]
+    inactive = len(row["people"]) - len(active)
+    top = next((p for p in active if p["login"] in row["knowers"]), None)
+    others = [p for p in active if p is not top]
+    who = (f"@{top['login']} has the most activity here: {roles(top)}." if top
+           else "No active person has more than a little activity here.")
+    rest = (f"{'1 other active person appears' if len(others) == 1 else f'{len(others)} other active people appear'} on these PRs: "
+            + _list(f"@{p['login']} ({roles(p)})" for p in others) + "." if others else "No other active person appears on these PRs.")
+    gone = f" {'1 person' if inactive == 1 else f'{inactive} people'} on them had no recent activity." if inactive else ""
+    return f"{lead} {who} {rest}{gone} That's what the public history shows. It doesn't mean nobody else understands it."
 
 
 

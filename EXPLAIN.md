@@ -4,7 +4,7 @@ This is the page to read before explaining Lore to anyone: the graph, the scorin
 
 ## In one minute
 
-Lore turns a public GitHub project's history into a graph in FalkorDB, then answers from it: who knows this part of the code, which past issues relate to a new one, who should look at it, and which parts only one active person knows. Every answer comes with the PRs behind it and the Cypher that produced it.
+Lore turns a public GitHub project's history into a graph in FalkorDB, then answers from it: who has worked on this part of the code, which past issues relate to a new one, who might look at it, and where recent work comes mostly from one active person. It describes activity, never who understands the code. Every answer comes with the PRs behind it and the Cypher that produced it.
 
 ## Where the data comes from
 
@@ -86,7 +86,7 @@ The weights are a starting guess. The backtest (does Lore pick the people who re
 
 ## The questions (`lore/queries.py`)
 
-**1. Who knows this area?** Find the matching areas, sum each person's `KNOWS` over them, rank. Then, per person, the three most recent PRs they wrote or reviewed there, as evidence.
+**1. Who has worked on this area?** Find the matching areas, sum each person's `KNOWS` over them, rank. Then count each person's distinct PRs there by role (`area_activity`: a PR touching three of the areas counts once) and, per person, the three most recent PRs they wrote or reviewed there, as evidence.
 
 ```cypher
 MATCH (a:Area) WHERE a.id IN $areas OR ($term <> '' AND toLower(a.path) CONTAINS toLower($term))
@@ -110,7 +110,7 @@ The share rule stops a generic label like `bug` from pointing everywhere.
 
 **4. Who should look at this issue?** Active people (activity in the last 90 days), never the issue's author, ranked by `KNOWS` summed over the issue's areas, each with evidence.
 
-**6. Knowledge risk.** Areas with at least 3 merged PRs in the last 180 days that at most one active person knows well (`KNOWS` of at least 1.0). It shows areas, never "what if this person leaves".
+**6. Knowledge risk.** Areas with at least 3 merged PRs in the last 180 days where at most one active person has much activity (`KNOWS` of at least 1.0). Each row lists those PRs and everyone on them, and says that few people in the history is not proof that nobody else understands the area. It shows areas, never "what if this person leaves".
 
 Every question records its queries in a `Trace` (step, Cypher, rows, milliseconds). That's what the app's "Under the hood" panel shows. Try `python -m lore who-knows <graph> index --trace`.
 

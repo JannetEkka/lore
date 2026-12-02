@@ -33,10 +33,11 @@
 
     <div class="panel" data-pane="ask">
       <div class="askbox" id="t-ask">
-        <textarea id="question" rows="2" placeholder="Ask about this project: who knows the query planner? why does it do X?"></textarea>
+        <textarea id="question" rows="2" placeholder="Ask about this project: who has worked on the query planner? why does it do X?"></textarea>
         <button class="btn primary" id="askbtn">Ask</button>
       </div>
       <div class="chips" id="chips"></div>
+      <p class="muted standing" style="font-size:12.5px;margin:8px 0 0">Lore shows who has worked on what in the public history, with the pull requests behind it. That isn't the same as who understands the code.</p>
     </div>
 
     <div class="panel" data-pane="triage" hidden>
@@ -60,7 +61,7 @@
     </div>
 
     <div class="panel" data-pane="risk" hidden>
-      <p style="margin-top:0">Areas with at least 3 merged PRs in the last 180 days that at most one active person knows well. Not a judgement of anyone: a map of where help would spread knowledge.</p>
+      <p style="margin-top:0">Areas with at least 3 merged PRs in the last 180 days where at most one active person has much public activity. Each one lists its PRs and everyone on them. Few people in an area's history isn't proof that nobody else understands it: people also learn code by reading it, in chat and in private work. Not a judgement of anyone.</p>
       <div id="riskbody" class="muted">Loading…</div>
     </div>
 
@@ -84,7 +85,7 @@
     </div>
 
     <div class="panel answer" id="answer" hidden>
-      <div id="dry" class="badge-dry" hidden>Dry run: a draft for a maintainer. Lore never posts anywhere.</div>
+      <div id="dry" class="badge-dry" hidden>Draft for you to edit. Lore doesn't post anything, and this draft doesn't speak for the project.</div>
       <h4 id="answerhead">Answer</h4>
       <div class="body" id="answerbody"></div>
       <div style="display:flex;gap:8px;margin-top:6px">

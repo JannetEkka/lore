@@ -2,7 +2,7 @@
 
 **What an open-source project knows but never wrote down.**
 
-Lore turns a public GitHub project's history into a graph in [FalkorDB](https://github.com/FalkorDB/FalkorDB): who wrote and reviewed which PRs, which files each one changed, which issues it fixed, who commented where. An agent then answers from that graph the questions newcomers and maintainers actually ask: who knows this part of the code, why is it built this way, has this come up before, who should look at this issue, where should I start. Every answer shows the tools it chose, the Cypher it ran, and the path through the graph behind it.
+Lore turns a public GitHub project's history into a graph in [FalkorDB](https://github.com/FalkorDB/FalkorDB): who wrote and reviewed which PRs, which files each one changed, which issues it fixed, who commented where. An agent then answers from that graph the questions newcomers and maintainers actually ask: who has worked on this part of the code, why is it built this way, has this come up before, who should look at this issue, where should I start. Every answer shows the tools it chose, the Cypher it ran, and the path through the graph behind it.
 
 - **Live:** https://lore-gh5y.onrender.com, with the graphs on FalkorDB Cloud (free plans, so the first load after a quiet spell takes up to a minute)
 - **Demo video (3 min):** https://youtu.be/V-Ifwi_jxhg (also in the repo: [docs/lore-demo.mp4](docs/lore-demo.mp4), with [subtitles](docs/lore-demo.srt))
@@ -14,10 +14,10 @@ Lore turns a public GitHub project's history into a graph in [FalkorDB](https://
 
 | | |
 |---|---|
-| **Ask** | "Who knows the query planner?" "Why does FalkorDB bound queued queries?" Answers cite a PR or issue for every claim. |
-| **Triage an issue** | Pick an open issue or paste one: related past issues and PRs, the area of the code, an active person who knows it, and a drafted reply. A dry run: Lore never posts anywhere. |
+| **Ask** | "Who has worked on the query planner?" "Why does FalkorDB bound queued queries?" Answers cite a PR or issue for every claim. |
+| **Triage an issue** | Pick an open issue or paste one: related past issues and PRs, the area of the code, active people who have worked on it, and a draft reply for you to edit, with no promises. Lore never posts anywhere. |
 | **First contribution** | Say what you know and what interests you; get what to read, a good first issue nearby, and who reviews that area. |
-| **Knowledge risk** | Areas with recent work that only one active person knows well. |
+| **Knowledge risk** | Areas where recent PRs come mostly from one active person, each with its PRs and everyone on them. |
 | **Teams** | The teams that actually work together, found by community detection over who reviews whom; PageRank shows who holds each together. |
 | **Memory** | Signed in with GitHub, Lore keeps a graph of what you asked and the areas you care about, and starts the next visit with what changed since. One click deletes it. Decisions Lore works out are saved as graph nodes linked to their sources, for everyone. |
 | **Any project** | FalkorDB's own org is ready-made (six repos, refreshed every 6 hours). Signed in, paste any public org or repo and Lore builds its graph live. |
@@ -199,9 +199,19 @@ Public GitHub data only. Lore keeps GitHub logins, never emails or names, and sk
 Who knows which area comes only from what Lore fetched: merged PRs whose files git could tie to them, reviews, approvals and comments. When a fetch hits a cap, GitHub's rate limit, or PRs git can't tie to files, people outside that data are invisible, so "only @x knows this" can be an artefact of the fetch. Anna's App Review of [Lore for Anna](https://github.com/JannetEkka/anna-lore) found this on Oct 28, 2026; this repo has the same fix:
 
 - The fetcher records which caps it hit (`limits` per repo in the snapshot), and `lore/coverage.py` measures what the snapshot holds. Older snapshots are measured with the default caps.
-- Every result view (Ask and Triage answers, Knowledge risk, Teams) carries a "Based on partial data" banner with the numbers, and a per-repo breakdown. The header shows a "partial data" badge, and Knowledge risk rows say "Based on fetched data, only @x knows it well".
-- The model is told in its instructions, and again in each result about people, to say "based on the fetched data" and never to state a bus factor of one as fact. Its answer is then checked (`absolute_claims`), and a sentence that still states an absence as fact is quoted in a "Read with care" note above it.
+- Every result view (Ask and Triage answers, Knowledge risk, Teams) carries a "Based on partial data" banner with the numbers, and a per-repo breakdown. The header shows a "partial data" badge, and Knowledge risk rows carry the same badge.
+- The model is told in its instructions, and again in each result about people, to say "based on the fetched data" and never to state a bus factor of one as fact. Its answer is then checked on every load (see the next section).
 - `lore.report` and the MCP server's `knowledge_risk` (plus a `data_coverage` tool) say the same.
+
+## Activity, not understanding (every load)
+
+Anna's second App Review (Nov 17, 2026) tested Lore for Anna on a load that was **not** partial and still found three problems: an answer that called one contributor the only person who broadly understood the repo, Knowledge risk treating limited public activity as proof that nobody else understood an area, and a drafted issue reply that made a commitment for the project. The partial-data fix above couldn't catch them: it only switched on when data was missing. Public activity never shows who understands code, because people also learn it by reading, in chat and in private work. So careful wording is now the default (`lore/claims.py`):
+
+- The model's instructions say, on every load, to describe what the history shows with counts, dates and citations, and never who understands the code or who doesn't. Each result about people repeats it.
+- `who_knows` returns each person's distinct PR counts and a `basis` sentence ("authored 19 and reviewed 2 of the PRs in these areas; 33 merged PRs touch them in the history Lore read"). The ranking score still sums over areas; the counts never do, so a PR touching three areas counts once.
+- Every answer is checked by `overclaims()` and `commitments()`, with no model involved. If either finds something, Lore asks the model once to restate the answer; anything still there is quoted above it ("Read with care", "Before you post").
+- Knowledge risk rows list their recent PRs (links, dates, authors, reviewers), everyone on them, and end with "That's what the public history shows. It doesn't mean nobody else understands it."
+- Triage drafts are "for you to edit": no promises, fixes, releases, dates or assignments, and nothing that speaks for the project.
 
 On the FalkorDB snapshot of Nov 24, 2026: files are known for 1,013 of 1,178 merged PRs, approvals were read for the 150 most recent merged PRs per repo, and FalkorDB/FalkorDB's 500 most recent PRs reach back only to Sep 1, 2026. Screenshots: `docs/partial-data/`.
 

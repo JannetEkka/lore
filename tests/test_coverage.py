@@ -54,7 +54,9 @@ def test_data_note_only_when_partial():
     assert note.startswith("The data is PARTIAL") and "Based on the fetched data" in note
 
 
-def test_absolute_claims_flags_unhedged_absolutes_and_lets_hedged_ones_through():
+def test_absolute_claims_flags_absolutes_on_any_load():
+    # Changed on purpose after Anna's second review (Nov 17): a hedge like "based on the fetched data" no longer
+    # excuses "only @x knows it", "knows it best" is a claim about understanding, and a complete load is checked too.
     partial = coverage.measure(snap(has_approvals=False))
     flagged = [
         "Only @eps1lon knows it well.",
@@ -66,21 +68,24 @@ def test_absolute_claims_flags_unhedged_absolutes_and_lets_hedged_ones_through()
     ]
     for s in flagged:
         assert len(coverage.absolute_claims(partial, s)) == 1, s
+    for s in ["Based on the fetched data, only @eps1lon knows it well.", "@eps1lon knows it best [facebook/react#1]."]:
+        assert len(coverage.absolute_claims(partial, s)) == 1, s
     fine = [
-        "Based on the fetched data, only @eps1lon knows it well.",
-        "@eps1lon knows it best [facebook/react#1], and @acdlite reviewed #2.",
+        "@eps1lon authored 5 of the 9 merged PRs [facebook/react#1], and @acdlite reviewed #2.",
         "In the partial data Lore read, nobody else shows up for this area.",
         "The full history may show more people; only @a appears here.",
     ]
     for s in fine:
         assert coverage.absolute_claims(partial, s) == [], s
-    assert coverage.absolute_claims(coverage.measure(SNAPSHOT), "Only @a knows it.") == []
+    assert coverage.absolute_claims(coverage.measure(SNAPSHOT), "Only @a knows it.") == ["Only @a knows it."]
 
 
 def test_agent_tells_the_model_and_flags_an_absolute_answer(graph, monkeypatch):
     sent = []
     replies = iter([
         {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "who_knows", "args": {"area_ids": []}}}]}}]},
+        {"candidates": [{"content": {"role": "model", "parts": [{"text": "Only @alice knows the index."}]}}]},
+        # Since Nov 17 Lore asks once for a rewrite; this model repeats itself, so the sentence is still quoted.
         {"candidates": [{"content": {"role": "model", "parts": [{"text": "Only @alice knows the index."}]}}]},
     ])
     monkeypatch.setattr(agent, "_order", lambda model, key: ["m"])
@@ -95,11 +100,13 @@ def test_agent_tells_the_model_and_flags_an_absolute_answer(graph, monkeypatch):
     assert response["data_note"].startswith("Partial data:")
 
 
-def test_agent_with_complete_data_adds_nothing(graph, monkeypatch):
+def test_agent_with_complete_data_adds_no_partial_note(graph, monkeypatch):
+    # Changed on purpose after Anna's second review (Nov 17): a complete load still gets no partial-data note, but
+    # "Only @alice knows it." is no longer let through. tests/test_review_nov17.py covers the new behaviour.
     sent = []
     monkeypatch.setattr(agent, "_order", lambda model, key: ["m"])
-    monkeypatch.setattr(agent, "_call", lambda model, key, body: (sent.append(body) or
-                        {"candidates": [{"content": {"parts": [{"text": "Only @alice knows it."}]}}]}, None))
+    monkeypatch.setattr(agent, "_call", lambda model, key, body: (sent.append(copy.deepcopy(body)) or
+                        {"candidates": [{"content": {"parts": [{"text": "@alice authored [acme/db#10]."}]}}]}, None))
     answer = list(agent.run(graph, "q", "acme/db", key="k", cov=coverage.measure(SNAPSHOT)))[-1]
     assert answer["caveats"] == [] and not answer["partial"]
     assert "PARTIAL" not in sent[0]["systemInstruction"]["parts"][0]["text"]
