@@ -21,7 +21,11 @@ const g = L.buildGraph({ ...fixture, prs, files_for: merged, merged_total: merge
 let calls = 0;
 const GEMINI = process.env.GEMINI_API_KEY ? (process.env.GEMINI_MODEL || "gemini-3.8-flash") : null;
 async function geminiComplete({ systemPrompt, messages }) {
-  const body = { systemInstruction: { parts: [{ text: systemPrompt }] }, generationConfig: { temperature: 0.2 },
+  // Agent steps are JSON ({"tool": ...} or {"answer": ...}). Without a JSON response type, Gemini reads the tool list in
+  // the prompt as native tools and stops with MALFORMED_FUNCTION_CALL and no text. Anna's own API isn't affected.
+  const json = /You work in steps/.test(systemPrompt || "");
+  const body = { systemInstruction: { parts: [{ text: systemPrompt }] },
+    generationConfig: { temperature: 0.2, ...(json ? { responseMimeType: "application/json" } : {}) },
     contents: messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })) };
   for (let attempt = 0; attempt < 4; attempt++) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI}:generateContent`, {
