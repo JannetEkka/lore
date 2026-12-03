@@ -6,8 +6,10 @@ run() is a generator of events, so the app can show each step as it happens ("Un
   {"type": "query", "step", "cypher", "rows", "ms"}   each Cypher query that tool ran
   {"type": "result", "tool", "summary", "data"}       what came back
   {"type": "fallback", "from", "reason"}       a model failed (usually its free limit); the next one takes over
-  {"type": "answer", "text", "model", "evidence", "partial", "caveats"}
-      caveats: sentences that state an absence as fact ("only @x knows it") while the data is partial
+  {"type": "answer", "text", "model", "evidence", "partial", "caveats", "commitments", "rewritten", "first_draft_flags"}
+      caveats: sentences that still claim who understands the code, or who doesn't (lore/claims.py), on any load
+      commitments: sentences that still promise a fix, a release, a date or an assignment
+      rewritten: Lore asked the model once to restate its first answer, which the checks flagged (first_draft_flags)
   {"type": "error", "message"}
 """
 import json
@@ -15,24 +17,31 @@ import os
 
 import requests
 
-from . import coverage, queries
+from . import claims, coverage, queries
 from .models import API, fallback_order, list_models
 
-SYSTEM = """You are Lore. You know the open-source project "{project}" through a graph of its public GitHub history:
+SYSTEM = """You are Lore. You know the open-source project "{{project}}" through a graph of its public GitHub history:
 people (GitHub logins), pull requests, reviews, issues, comments, files, and areas of the code (directories).
 
 Rules:
 - Answer only from tool results. Never invent people, PRs, issues, dates or reasons.
-- Cite a source for every person, claim or decision, as [owner/repo#123]. Write people as @login.
-- Who knows something: call find_areas to turn the topic into area ids, then who_knows with those ids.
+- Cite a source for every person, claim or decision with the id the tools give it, in square brackets, e.g.
+  [FalkorDB/falkordb-py#262]: the app turns those into links. Never write "owner/repo" literally. Write people as @login.
+- Who has worked on something: call find_areas to turn the topic into area ids, then who_knows with those ids.
+  Use each person's counts and `basis`; who_knows ranks activity, it doesn't show who understands the code.
 - Why something is the way it is: call recall_decisions first. If nothing is remembered, search_history, read the
   best one or two sources with get_item, explain the reason with citations, then call save_decision with a
   one-sentence summary and the ids of the sources you used.
 - About an issue: get_item, then related and suggest_reviewers. Never post anything anywhere: you only draft.
+  Never promise a fix, a release or a date, and never say someone will take it.
 - First contribution: find_areas for the person's interest, then good_first_issues with those area ids, then who_knows.
 - Questions about the project as a whole (repos, size, how many people): project_overview.
 - If the graph does not hold the answer, say so plainly and say what you looked for.
-- Be brief: a few sentences or a short list."""
+- Be brief: a few sentences or a short list.
+
+{evidence}
+
+{draft}""".format(evidence=claims.EVIDENCE_RULES, draft=claims.DRAFT_RULES)
 
 
 def _obj(props, required=()):
@@ -45,7 +54,7 @@ TOOLS = [
      "parameters": _obj({})},
     {"name": "find_areas", "description": "Areas of the code (directories) whose path or files mention the words. Use it to turn a topic into area ids.",
      "parameters": _obj({"text": S}, ["text"])},
-    {"name": "who_knows", "description": "People ranked by how well they know the given areas (recent merged PRs, reviews, comments), with the PRs that prove it.",
+    {"name": "who_knows", "description": "People ranked by public activity in the given areas (merged PRs, reviews, comments; recent counts more). Each has distinct PR counts, a `basis` sentence you can reuse, and the PRs behind it. Activity, not proof of who understands the code.",
      "parameters": _obj({"area_ids": {"type": "ARRAY", "items": S}, "active_only": {"type": "BOOLEAN"}}, ["area_ids"])},
     {"name": "get_item", "description": "One issue or PR: title, description, state, author, labels. Accepts 'owner/repo#12' or '#12'.",
      "parameters": _obj({"ref": S}, ["ref"])},
@@ -53,9 +62,9 @@ TOOLS = [
      "parameters": _obj({"text": S}, ["text"])},
     {"name": "related", "description": "Past issues and PRs related to an issue, each with the reason, plus the areas the issue is about.",
      "parameters": _obj({"issue_ref": S}, ["issue_ref"])},
-    {"name": "suggest_reviewers", "description": "Active people who know an issue's areas best (never its author), with evidence.",
+    {"name": "suggest_reviewers", "description": "Active people with the most public activity in an issue's areas (never its author), with the PRs behind it.",
      "parameters": _obj({"issue_ref": S}, ["issue_ref"])},
-    {"name": "knowledge_risk", "description": "Areas with recent work that at most one active person knows well.",
+    {"name": "knowledge_risk", "description": "Areas with recent work where at most one active person has much public activity, each with its recent merged PRs, everyone on them and a `summary` of what they show. Few people in the history is not proof nobody else understands an area.",
      "parameters": _obj({})},
     {"name": "good_first_issues", "description": "Open beginner-friendly issues, closest to the given areas first.",
      "parameters": _obj({"area_ids": {"type": "ARRAY", "items": S}})},
@@ -161,8 +170,28 @@ def _call(model, key, body):
     return r.json(), None
 
 
-# Tools whose results are about who knows what: while the data is partial, each result carries the reminder.
+# Tools whose results are about people: each result carries the evidence reminder, and the partial-data one too.
 PEOPLE_TOOLS = {"who_knows", "suggest_reviewers", "knowledge_risk", "teams", "project_overview"}
+EVIDENCE_NOTE = ("This is public activity: who authored, reviewed and commented on which PRs. Describe it with counts and "
+                 "citations; it doesn't show who understands the code, or that nobody else does.")
+
+
+def _check(text):
+    return claims.overclaims(text), claims.commitments(text)
+
+
+def _rewrite(model, key, body, text):
+    """The one follow-up when the checks flag an answer: name the sentences, ask for the same answer restated.
+    Tools are switched off for it. Returns (text, rewritten)."""
+    over, promised = _check(text)
+    if not (over or promised):
+        return text, False
+    body["contents"].append({"role": "user", "parts": [{"text": claims.rewrite_request(over, promised)}]})
+    body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
+    data, _ = _call(model, key, body)
+    content = (data or {}).get("candidates", [{}])[0].get("content") if data else None
+    again = "".join(p.get("text", "") for p in (content or {}).get("parts", []) if not p.get("thought")).strip()
+    return (again, True) if again else (text, False)
 
 
 def run(g, question, project, model=None, key=None, max_steps=8, user_note=None, cov=None):
@@ -186,7 +215,9 @@ def run(g, question, project, model=None, key=None, max_steps=8, user_note=None,
     evidence = {"items": {}, "people": set(), "areas": {}}
     i = 0
     yield {"type": "model", "model": order[0]}
-    for _ in range(max_steps):
+    for step in range(max_steps):
+        if step == max_steps - 1:  # the last step answers from what the tools returned, instead of stopping empty-handed
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
         while True:
             data, err = _call(order[i], key, body)
             content = (data or {}).get("candidates", [{}])[0].get("content") if data else None
@@ -202,11 +233,17 @@ def run(g, question, project, model=None, key=None, max_steps=8, user_note=None,
         body["contents"].append(content)  # as returned, so thought signatures go back to the model
         calls = [p["functionCall"] for p in content["parts"] if "functionCall" in p]
         if not calls:
-            text = "".join(p.get("text", "") for p in content["parts"] if not p.get("thought"))
-            yield {"type": "answer", "text": text.strip(), "model": order[i],
+            text = "".join(p.get("text", "") for p in content["parts"] if not p.get("thought")).strip()
+            # Every answer is checked, partial data or not (Anna's App Review, Nov 17). One rewrite is asked for;
+            # whatever still fails is quoted to the user next to the answer.
+            flagged = sum(_check(text), [])
+            text, rewritten = _rewrite(order[i], key, body, text)
+            over, promised = _check(text)
+            yield {"type": "answer", "text": text, "model": order[i],
                    "evidence": {"items": list(evidence["items"].values()), "people": sorted(evidence["people"]),
                                 "areas": [{"id": k, "path": v} for k, v in evidence["areas"].items()]},
-                   "partial": bool(cov and cov.get("partial")), "caveats": coverage.absolute_claims(cov, text)}
+                   "partial": bool(cov and cov.get("partial")), "caveats": over, "commitments": promised,
+                   "rewritten": rewritten, "first_draft_flags": flagged}
             return
         responses = []
         for c in calls:
@@ -223,9 +260,11 @@ def run(g, question, project, model=None, key=None, max_steps=8, user_note=None,
             yield {"type": "result", "tool": c["name"], "summary": _summary(result), "data": result}
             payload = json.loads(json.dumps(result, default=str))
             resp = {"name": c["name"], "response": {"result": payload}}
+            if c["name"] in PEOPLE_TOOLS:
+                resp["response"]["evidence_note"] = EVIDENCE_NOTE
             if note and c["name"] in PEOPLE_TOOLS:
                 resp["response"]["data_note"] = ("Partial data: " + cov["summary"] + ". Say 'based on the fetched data'; "
-                                                 "never state that only one person knows something as fact.")
+                                                 "it may leave out people who worked on this code.")
             if c.get("id"):
                 resp["id"] = c["id"]
             responses.append({"functionResponse": resp})

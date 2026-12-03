@@ -1,8 +1,9 @@
-"""A short "who knows what" report for one project, from a snapshot: no model, no database.
+"""A short "who has worked on what" report for one project, from a snapshot: no model, no database.
 
 Used for outreach: run Lore on a project before writing to its maintainers, so the first message
 carries findings about their own code. Every number comes from the snapshot's merged PRs and
-reviews in the window, and each finding names the PRs it rests on.
+reviews in the window, and each finding names the PRs it rests on. It describes public activity, never who
+understands the code (Anna's App Review of Lore for Anna, Nov 17, 2026).
 
     python -m lore.report data/outreach/owner__repo.json.gz --months 6
 """
@@ -29,7 +30,7 @@ def _is_bot(login):
 
 
 def summarise(snap, months=6, top=5):
-    """One dict per repo: merged PRs, people, and the areas that rest on one person."""
+    """One dict per repo: merged PRs, people, and the areas whose PRs in the window all involve one person."""
     cut = snap["fetched_at"] - months * 30.5 * 86400
     cov = coverage.measure(snap)
     cov_by_repo = {c["repo"]: c for c in cov["repos"]}
@@ -92,6 +93,8 @@ def to_markdown(rows, months):
     lines = []
     for r in rows:
         lines.append(f"## {r['repo']}")
+        lines.append("- These counts are public activity: who wrote and reviewed which merged PRs. They show who has worked on "
+                     "the code, not who understands it.")
         c = r.get("coverage") or {}
         if r.get("partial") and c:
             gaps = []
@@ -115,8 +118,9 @@ def to_markdown(rows, months):
             for s in r["single_person_areas"]:
                 ex = ", ".join(f"#{n}" for n in s["examples"])
                 lines.append(f"  - `{s['area']}`: {s['prs']} PRs, all @{s['person']} (e.g. {ex})")
+            lines.append("  That's the public record. It doesn't mean nobody else understands these areas.")
         else:
-            lines.append("- No area with 3+ merged PRs rests on a single person in the window.")
+            lines.append("- Every area with 3+ merged PRs in the window has more than one person on its PRs.")
         if r["one_author_areas"]:
             lines.append("- Areas where one person wrote at least 80% of the merged PRs"
                          + (" in the fetched data:" if r.get("partial") else ":"))

@@ -26,7 +26,9 @@ def connect(path=None):
     path = os.path.abspath(path)
     if path not in _embedded:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        _embedded[path] = FalkorDB(path)
+        # redis-py's default 5 s socket timeout is shorter than computing KNOWS for a whole org (about 6 s for the
+        # FalkorDB snapshot), so embedded loads failed with "Timeout reading from socket".
+        _embedded[path] = FalkorDB(path, socket_timeout=120)
     return _embedded[path]
 
 

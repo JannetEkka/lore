@@ -1,0 +1,11 @@
+# main (2535db4), plus the embedded-database timeout fix from this branch, with lore/claims.py added but not wired in, so the module imports.
+# Without it, the whole file fails to import on main.
+FAILED tests/test_review_nov17.py::test_answer_claiming_who_understands_the_repo_is_rewritten_on_a_complete_load
+FAILED tests/test_review_nov17.py::test_a_claim_the_model_repeats_is_quoted_to_the_user
+FAILED tests/test_review_nov17.py::test_knowledge_risk_rows_carry_their_prs_and_everyone_on_them
+FAILED tests/test_review_nov17.py::test_knowledge_risk_wording_in_the_app_claims_nothing_about_understanding
+FAILED tests/test_review_nov17.py::test_a_draft_with_a_promise_is_rewritten_and_what_remains_is_flagged
+FAILED tests/test_review_nov17.py::test_the_triage_prompt_asks_for_a_draft_with_no_promises
+FAILED tests/test_review_nov17.py::test_who_knows_counts_each_pr_once_however_many_areas_it_touches
+FAILED tests/test_review_nov17.py::test_the_last_step_answers_instead_of_stopping
+8 failed, 6 passed in 0.45s
