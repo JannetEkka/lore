@@ -123,6 +123,8 @@ with TestClient(lore_app.app) as client:
         o, c = over(text), promise(text)
         cites = re.findall(r"\[[\w.-]+/[\w.-]+#\d+\]", text)
         bare = set(re.findall(r"(?<![\w/\[])#\d+", text)) | set(re.findall(r"\]\(https://github.com/[^)]+/(?:pull|issues)/\d+\)", text))
+        falls = [f"{e['from']} ({e['reason'][:60]})" for e in events if e["type"] == "fallback"]
+        lines += [f"Answered by: {answer.get('model')}" + (f"; switched from {', '.join(falls)}" if falls else ""), ""]
         lines += ["> " + text.replace("\n", "\n> "), ""]
         lines += [f"- Overclaims in the final text: {len(o)}" + "".join(f"\n  - \"{s}\"" for s in o),
                   f"- Commitments in the final text: {len(c)}" + "".join(f"\n  - \"{s}\"" for s in c),

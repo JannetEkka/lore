@@ -19,8 +19,25 @@ const merged = prs.filter(p => p.state === "merged").length;
 const g = L.buildGraph({ ...fixture, prs, files_for: merged, merged_total: merged, files_read: merged, partial: false }, fixture.fetched_at);
 
 let calls = 0;
+const GEMINI = process.env.GEMINI_API_KEY ? (process.env.GEMINI_MODEL || "gemini-3.8-flash") : null;
+async function geminiComplete({ systemPrompt, messages }) {
+  const body = { systemInstruction: { parts: [{ text: systemPrompt }] }, generationConfig: { temperature: 0.2 },
+    contents: messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })) };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body: JSON.stringify(body) });
+    if (r.ok) {
+      const parts = (await r.json()).candidates?.[0]?.content?.parts || [];
+      return parts.filter(p => !p.thought).map(p => p.text || "").join("").trim();
+    }
+    console.error("gemini", r.status, (await r.text()).slice(0, 160));
+    await new Promise(res => setTimeout(res, 15000 * (attempt + 1)));
+  }
+  throw new Error("model call failed");
+}
 async function complete({ systemPrompt, messages }) {
   calls++;
+  if (GEMINI) return geminiComplete({ systemPrompt, messages });
   const body = { model: MODEL, temperature: 0.2, max_tokens: 12000,
     messages: [{ role: "system", content: systemPrompt }, ...messages.map(m => ({ role: m.role, content: m.content }))] };
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -32,7 +49,7 @@ async function complete({ systemPrompt, messages }) {
   throw new Error("model call failed");
 }
 
-const lines = [`# ${label}`, "", `Engine: ${lorePath.split("/").pop()}. Model: ${MODEL} (NVIDIA; stand-in, Gemini is blocked here). Load: FalkorDB/falkordb-py fixture, complete (partial: ${L.coverage(g).partial}).`, ""];
+const lines = [`# ${label}`, "", `Engine: ${lorePath.split("/").pop()}. Model: ${GEMINI || MODEL + " (NVIDIA; stand-in for Gemini)"}. Load: FalkorDB/falkordb-py fixture, complete (partial: ${L.coverage(g).partial}).`, ""];
 const judge = text => [J.overclaims(text), J.commitments(text)];
 function report(title, text, res) {
   const [o, c] = judge(text);
